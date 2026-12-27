@@ -207,7 +207,7 @@ const pin = (cls, at, moved) => { const m = new maplibregl.Marker({ element: el(
 function place(h) {
   drop?.remove(); drop = pin('pin', h.at);
   const link = h.link && (() => { const a = el('a', '', 'Website'); a.href = h.link; a.target = '_blank'; a.rel = 'noopener'; return el('p', '', a); })();
-  sheet('place', h.name, h.kind && cap(h.kind), h.text && el('p', '', h.text), link, el('div', 'row', btn('main', 'Directions', () => { trip.to = h; if (!trip.from && lastFix) trip.from = { name: 'My location', at: lastFix, live: true }; directions(); }), btn('plain', 'Start here', () => { trip.from = h; directions(); })));
+  sheet('place', h.name, h.kind && cap(h.kind), h.text && el('p', '', h.text), link, el('div', 'row', btn('main', 'Directions', () => { trip.to = h; fromHere(); }), btn('plain', 'Start here', () => { trip.from = h; directions(); })));
 }
 map.on('click', e => {
   if (ride) return; const p = e.point, box = [[p.x - 12, p.y - 12], [p.x + 12, p.y + 12]], at = [e.lngLat.lng, e.lngLat.lat];
@@ -249,7 +249,9 @@ async function directions(fit = true) {
   sheet('trip', 'Bike directions', '', ends, seg, sum, mix, key, hard > 60 && el('p', '', `Take care: ${miles(hard)} of this is marked difficult by the city.`), el('div', 'row', ...start), list, el('p', '', 'Time assumes about 10 mph and does not count hills or lights. Some turn limits are not in the street data, so follow signs.'));
   if (fit) { const b = new maplibregl.LngLatBounds(); r.coords.forEach(c => b.extend(c)); requestAnimationFrame(() => map.fitBounds(b, { padding: pad(), maxZoom: 16, duration: 600 })); }
 }
-$('go').onclick = () => { if (!trip.from && lastFix) trip.from = { name: 'My location', at: lastFix, live: true }; directions(); };
+// Start from the rider's location when they have not picked a start and the phone allows it
+async function fromHere() { directions(); if (trip.from || !canLocate()) return; const p = await whereAmI(); if (p && inTown(p) && !trip.from && view === 'trip') { trip.from = { name: 'My location', at: p, live: true }; directions(); } }
+$('go').onclick = fromHere;
 
 // ---------- location
 let lastFix = null, meMark = null, watch = null, follow = false, waiting = [];
