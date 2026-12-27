@@ -128,6 +128,7 @@ save('routes.json', { miles, lines: { type: 'FeatureCollection', features: feats
 
 // ---------- base map tiles: only the layers and names the app draws
 const LAY = ['water', 'waterway', 'landcover', 'park', 'landuse', 'aeroway', 'transportation', 'transportation_name', 'water_name', 'place', 'poi'];
+const FIX = JSON.parse(fs.readFileSync(new URL('./corrections.json', import.meta.url))).filter(f => !f.add), fixed = (n, lon, lat) => FIX.find(f => new RegExp(f.was).test(n.toLowerCase()) && dist(lon, lat, ...f.near) < 80);
 const POI = { cafe: 1, bakery: 1, ice_cream: 1, restaurant: 1, fast_food: 1, bar: 1, beer: 1, grocery: 1, shop: 1, toilets: 1, drinking_water: 1, bicycle: 1, bicycle_rental: 1, library: 1, museum: 1, theatre: 1, cinema: 1, hospital: 1, pharmacy: 1, park: 1, garden: 1, dog_park: 1, playground: 1, school: 1, college: 1, stadium: 1, lodging: 1, post: 1, town_hall: 1, attraction: 1, sports_centre: 1, railway: 1, bank: 1, zoo: 1, golf: 1, art_gallery: 1, clothing_store: 1, music: 1, doctors: 1, dentist: 1, veterinary: 1, place_of_worship: 1, fuel: 1, laundry: 1, hairdresser: 1, campsite: 1, swimming_pool: 1 };
 const DRAW = new Set(['cafe', 'bakery', 'ice_cream', 'grocery', 'toilets', 'drinking_water', 'bicycle', 'library', 'museum', 'park', 'hospital', 'school', 'college', 'stadium', 'attraction', 'zoo', 'theatre', 'beer', 'railway']);
 const tiles = {}, places = new Map(); let rawBytes = 0;
@@ -138,14 +139,15 @@ for (const f of fs.readdirSync(`${RAW}/tl`)) {
       if (n === 'transportation') { if (['aerialway', 'ferry'].includes(p.class) || /platform|corridor/.test(p.subclass || '')) continue; if (p.class === 'service' && z < 14) continue; o = { class: p.class, ...(p.subclass && { subclass: p.subclass }), ...(p.brunnel && { brunnel: p.brunnel }), ...(p.ramp && { ramp: 1 }) }; }
       else if (n === 'transportation_name') { if (!name && !p.ref) continue; o = { class: p.class, name: short(name || p.ref), ...(p.ref && { ref: p.ref }) }; }
       else if (n === 'place') { if (!name || (p.class === 'suburb' || p.class === 'neighbourhood' || p.class === 'quarter') && z < 11) continue; o = { class: p.class, name, rank: p.rank || 9 }; if (z === 14) add(name, p.class === 'city' || p.class === 'town' ? 'City' : 'Neighborhood', q, x, y); }
-      else if (n === 'poi') { if (z < 14 || !name && !['toilets', 'drinking_water'].includes(p.class) || !POI[p.class]) continue; if (name) add(name, p.subclass || p.class, q, x, y); if (!DRAW.has(p.class)) continue; o = { class: p.class, name: name || (p.class === 'toilets' ? 'Restroom' : 'Water'), rank: p.rank || 99 }; }
+      else if (n === 'poi') { if (z < 14 || !name && !['toilets', 'drinking_water'].includes(p.class) || !POI[p.class]) continue; const at = where(q, x, y), fx = name && fixed(name, ...at); if (name) add(fx ? fx.name : name, fx ? fx.kind : p.subclass || p.class, q, x, y); if (!DRAW.has(p.class)) continue; o = { class: p.class, name: (fx && fx.name) || name || (p.class === 'toilets' ? 'Restroom' : 'Water'), rank: p.rank || 99 }; }
       else if (n === 'water_name' || n === 'waterway') o = { class: p.class, ...(name && { name }) };
       else if (n === 'park') { if (q.type === 1 || /historic|protected_site/i.test(p.class) || /historic/i.test(p.name || '')) continue; o = { class: p.class }; }
       else if (n === 'landuse') { if (!['cemetery', 'hospital', 'school', 'university', 'college', 'industrial', 'railway', 'stadium', 'pitch'].includes(p.class)) continue; o = { class: p.class }; }
       else o = { class: p.class, ...(p.subclass && { subclass: p.subclass }) };
       const w = { type: q.type, id: undefined, properties: o, loadGeometry: () => q.loadGeometry(), extent: L.extent }; fe.push(w); }
     if (fe.length) layers[n] = { version: 2, name: n, extent: L.extent, length: fe.length, feature: i => fe[i] }; }
-  function add(name, kind, q, x, y) { const g = q.loadGeometry()[0][0]; if (g.x < 0 || g.y < 0 || g.x >= 4096 || g.y >= 4096) return; const n = 2 ** 14, lon = (x + g.x / 4096) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + g.y / 4096) / n))) * 180 / Math.PI; const k = name.toLowerCase() + '|' + Math.round(lon * 300) + '|' + Math.round(lat * 400); if (!places.has(k)) places.set(k, [name, kind.replace(/_/g, ' '), +lon.toFixed(5), +lat.toFixed(5)]); }
+  function where(q, x, y) { const g = q.loadGeometry()[0][0], n = 2 ** 14; return [(x + g.x / 4096) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + g.y / 4096) / n))) * 180 / Math.PI]; }
+  function add(name, kind, q, x, y) { const g = q.loadGeometry()[0][0]; if (g.x < 0 || g.y < 0 || g.x >= 4096 || g.y >= 4096) return; const [lon, lat] = where(q, x, y); const k = name.toLowerCase() + '|' + Math.round(lon * 300) + '|' + Math.round(lat * 400); if (!places.has(k)) places.set(k, [name, kind.replace(/_/g, ' '), +lon.toFixed(5), +lat.toFixed(5)]); }
   const b = Buffer.from(vtpbf.fromVectorTileJs({ layers })); rawBytes += b.length; tiles[`${z}/${x}/${y}`] = zlib.deflateSync(b, { level: 9 }).toString('base64');
 }
 console.log('tiles', Object.keys(tiles).length, 'uncompressed MB', (rawBytes / 1e6).toFixed(1));

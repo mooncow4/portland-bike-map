@@ -37,7 +37,7 @@ const mins = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m
 let toastT; const toast = (t, ms = 5000) => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, ms); };
 
 // ---------- loading, with progress in bytes received
-const SIZE = { basemap: 8.8e6, routes: 1.3e6, streets: 1.7e6, places: .8e6 }, got = {};
+const SIZE = { basemap: 8.8e6, businesses: 4.6e6, routes: 1.3e6, streets: 1.7e6, places: .8e6 }, got = {};
 const bar = () => { if (!$('loadbar')) return; const f = Math.min(1, ((got.basemap || 0) + (got.routes || 0)) / (SIZE.basemap + SIZE.routes)); $('loadbar').style.width = f * 100 + '%'; };
 async function load(name) {
   const r = await fetch(`data/${name}.json`); if (!r.ok) throw new Error(name + ' ' + r.status);
@@ -124,12 +124,17 @@ map.once('load', () => { images(map); $('load').style.opacity = 0; setTimeout(()
 
 // ---------- streets and search data arrive after the map
 let G = null; const ready = wantStreets.then(d => { G = new R.Graph(d); }).catch(e => { console.error(e); toast('Directions did not load. Reload to try again.'); });
-let places = []; wantPlaces.then(p => { places = p.map(([name, kind, lon, lat]) => ({ name, kind, at: [lon, lat], k: norm(name) })); for (const f of routes.points.features) if (f.properties.type === 'bikeshop' && f.properties.name) places.push({ name: f.properties.name, kind: 'Bike shop', at: f.geometry.coordinates, k: norm(f.properties.name) }); }).catch(console.error);
+const { norm } = window.PlaceSearch, finder = new window.PlaceSearch.Finder(), nap = () => new Promise(r => setTimeout(r));
+async function index(list) { for (let i = 0; i < list.length; i += 1200) { for (const d of list.slice(i, i + 1200)) finder.add(d); await nap(); } if (document.body.classList.contains('search')) showHits(); }
+let listed = false; // true once every business is searchable
+const mine = store.get('mine', []); mine.forEach(d => finder.add({ ...d, mine: true, conf: 10 }));
+wantPlaces.then(async p => {
+  await index(p.map(([name, kind, lon, lat]) => ({ name, kind, at: [lon, lat], conf: 9 })).concat(routes.points.features.filter(f => f.properties.type === 'bikeshop' && f.properties.name).map(f => ({ name: f.properties.name, kind: 'bike shop', at: f.geometry.coordinates, conf: 9, link: f.properties.link }))));
+  await index(window.PlaceSearch.unpack(await load('businesses'))); listed = true; if (document.body.classList.contains('search')) showHits();
+}).catch(e => { console.error(e); listed = true; });
 let addr = null; const needAddr = () => addr ||= load('addresses').catch(e => { addr = null; throw e; });
 
-const WORDS = { southeast: 'se', southwest: 'sw', northeast: 'ne', northwest: 'nw', north: 'n', south: 's', east: 'e', west: 'w', street: 'st', avenue: 'ave', av: 'ave', boulevard: 'blvd', drive: 'dr', court: 'ct', place: 'pl', road: 'rd', lane: 'ln', parkway: 'pkwy', terrace: 'ter', highway: 'hwy', saint: 'st', mount: 'mt' };
-const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f.'’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => WORDS[w] || w).join(' ');
-const ALIAS = { omsi: 'oregon museum of science and industry', psu: 'portland state university', ohsu: 'oregon health and science university', pdx: 'portland international airport' };
+const ALIAS = { omsi: 'oregon museum of science and industry', psu: 'portland state university', ohsu: 'oregon health and science university', pdx: 'portland international airport', 'portland airport': 'portland international airport' };
 const DIRS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 let streets = null;
 function streetIndex() { // name number -> its pieces of street
@@ -139,6 +144,7 @@ function streetIndex() { // name number -> its pieces of street
 }
 const findStreets = (q, max) => { q = norm(q); if (!q) return []; return streetIndex().map(s => ({ s, r: s.k === q || s.bare === q ? 0 : s.k.startsWith(q) || s.bare.startsWith(q) ? (s.k[q.length] === ' ' || s.bare[q.length] === ' ' ? 1 : 2) : 9 })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || b.s.es.length - a.s.es.length).slice(0, max).map(x => x.s); };
 const along = (e, f) => { const g = G.geo[e]; let r = f * G.len[e]; for (let i = 1; i < g.length; i++) { const d = R.dist(...g[i - 1], ...g[i]); if (r <= d || i === g.length - 1) { const t = d ? Math.min(1, r / d) : 0; return [g[i - 1][0] + (g[i][0] - g[i - 1][0]) * t, g[i - 1][1] + (g[i][1] - g[i - 1][1]) * t]; } r -= d; } };
+const from = () => { if (lastFix && inTown(lastFix)) return lastFix; const c = map.getCenter(); return [c.lng, c.lat]; };
 async function search(q) {
   const out = [], k = norm(q); if (k.length < 2) return out;
   const m = /^(\d+)\s+(.*[a-z].*)$/i.exec(q.trim()), x = q.split(/\s+(?:&|and|at|@)\s+|\s*[&@\/]\s*/i).filter(Boolean);
@@ -152,15 +158,13 @@ async function search(q) {
       for (const i of [0, 2]) { const lo = Math.min(r[i], r[i + 1]), hi = Math.max(r[i], r[i + 1]); if (!hi || num < lo || num > hi || (hi - num) % 2 && (lo - num) % 2) continue; const c = D.cities[D.city[e]]; near.push({ name: `${num} ${s.name}`, kind: c || 'Address', at: along(e, hi === lo ? .5 : (num - r[i]) / (r[i + 1] - r[i])), r: c === 'Portland' ? 0 : 1 }); break; } }
     near.sort((a, b) => a.r - b.r); const seen = new Set(); for (const a of near) { const u = a.name + a.kind; if (!seen.has(u)) { seen.add(u); out.push(a); } }
   }
-  const c = map.getCenter(), hits = [];
-  const want = ALIAS[k] || k, find = q => { for (const p of places) { let i = p.k.indexOf(q); if (i > 0 && p.k[i - 1] !== ' ') i = -1; if (i < 0) { const w = p.k.split(' '); if (q.includes(' ') && q.split(' ').every(t => w.some(x => x.startsWith(t)))) i = 5; else continue; } const d = R.dist(c.lng, c.lat, ...p.at); hits.push({ p, s: (p.k === q ? 0 : i ? 3 : 1.5) + d / 6000 + (/neighborhood|city/i.test(p.kind) ? -.5 : 0) }); } };
-  find(want); if (!hits.length && !m && !out.length) { const w = want.split(' '); while (!hits.length && w.length > 2) { w.pop(); find(w.join(' ')); } }
-  hits.sort((a, b) => a.s - b.s); const nearby = hits.slice(0, 8).map(h => ({ ...h.p }));
+  const nearby = finder.query(ALIAS[k] || q, from(), 20).filter(d => d.at[0]);
   const st = G && !m && x.length < 2 ? findStreets(q, 4).map(s => ({ name: s.name, kind: 'Street', at: along(s.es[s.es.length >> 1], .5) })) : [];
   const strong = /\b(st|ave|blvd|rd|dr|ct|pl|ln|pkwy)$/.test(k) || DIRS.has(k.split(' ')[0]);
-  out.push(...(strong ? [...st, ...nearby] : [...nearby.slice(0, 5), ...st, ...nearby.slice(5)])); return out.slice(0, 12);
+  out.push(...(strong ? [...st, ...nearby] : [...nearby.slice(0, 6), ...st, ...nearby.slice(6)])); return out.slice(0, 20);
 }
 
+const detail = h => [h.kind && cap(h.kind), h.addr && tidy(h.addr), h.city, lastFix && inTown(lastFix) && miles(R.dist(...lastFix, ...h.at)) + ' away'].filter(Boolean).join(', ');
 let target = 'show', hitList = [], qn = 0;
 const cap = s => s[0].toUpperCase() + s.slice(1);
 function openSearch(t, value = '') { target = t; document.body.classList.add('search'); $('searchback').hidden = false; $('layersbtn').hidden = true; const q = $('q'); q.value = value; q.placeholder = t === 'from' ? 'Where from?' : t === 'to' ? 'Where to?' : 'Search Portland'; q.focus(); showHits(); }
@@ -170,28 +174,40 @@ async function showHits() {
   if (norm(q).length < 2) { if (target === 'from' && canLocate()) l.push({ name: 'My location', kind: 'Use GPS', me: true }); l.push(...store.get('recent', [])); }
   else { if (!G) { box.hidden = false; box.replaceChildren(el('p', '', 'Loading streets')); await ready; } try { l = await search(q); } catch (e) { console.error(e); } }
   if (me !== qn || !document.body.classList.contains('search')) return; hitList = l;
-  box.replaceChildren(...l.map(h => { const b = el('button', '', el('b', '', h.name), el('small', '', cap(h.kind || ''))); b.onclick = () => pick(h); return b; }));
-  if (!l.length) box.append(el('p', '', norm(q).length < 2 ? 'Try a place, an address like 1120 SW 5th Ave, or a corner like SE 26th and Clinton.' : 'Nothing found. Try a street corner, or tap the map instead.'));
+  box.replaceChildren(...l.map(h => { const b = el('button', '', el('b', '', h.name), el('small', '', h.me ? h.kind : detail(h))); b.onclick = () => pick(h); return b; }));
+  const many = l.filter(h => h.nw).length > 1 && target === 'show'; if (many) { const b = el('button', 'all', el('b', '', 'Show all on the map')); b.onclick = () => showAll(q, l); box.prepend(b); }
+  if (norm(q).length > 2) { const b = el('button', '', el('b', '', `Add “${q.trim()}”`), el('small', '', 'Not listed? Mark where it is. Saved on this phone')); b.onclick = () => { const t = target, name = q.trim(); closeSearch(); $('q').value = ''; adding = { name, t }; toast(`Tap the map where ${name} is.`, 9000); }; box.append(b); }
+  if (!listed && norm(q).length > 1) box.prepend(el('p', '', 'Still loading businesses')); else if (!l.length) box.prepend(el('p', '', norm(q).length < 2 ? 'Try a place, an address like 1120 SW 5th Ave, or a corner like SE 26th and Clinton.' : 'Nothing found. Try fewer words, or the street address.'));
   box.hidden = false;
 }
 async function pick(h) {
   const t = target; closeSearch(); $('q').value = '';
   if (h.me) { const p = await whereAmI(); if (!p) return; h = { name: 'My location', at: p, live: true }; }
-  else { const r = store.get('recent', []).filter(x => x.name !== h.name); store.set('recent', [{ name: h.name, kind: h.kind, at: h.at }, ...r].slice(0, 6)); }
+  else { const r = store.get('recent', []).filter(x => x.name !== h.name); store.set('recent', [{ name: h.name, kind: h.kind, addr: h.addr, at: h.at }, ...r].slice(0, 6)); }
   if (t === 'from' || t === 'to') { trip[t] = h; directions(); } else { map.easeTo({ center: h.at, zoom: Math.max(map.getZoom(), 15) }); place(h); }
 }
 $('q').addEventListener('focus', () => { if (!document.body.classList.contains('search')) openSearch('show', $('q').value); });
 $('q').addEventListener('input', showHits); $('searchback').onclick = () => { $('q').value = ''; closeSearch(); };
-$('q').addEventListener('keydown', e => { if (e.key === 'Enter' && hitList[0]) pick(hitList[0]); if (e.key === 'Escape') { $('q').value = ''; closeSearch(); } });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter' && hitList[0]) { if (target === 'show' && hitList.filter(h => h.nw).length > 1 && hitList[0].nw) showAll($('q').value, hitList); else pick(hitList[0]); } if (e.key === 'Escape') { $('q').value = ''; closeSearch(); } });
+
+// All results as pins with a list, like a normal map app
+let adding = null, found = []; const clearFound = () => { found.forEach(m => m.remove()); found = []; };
+function showAll(q, l) {
+  l = l.filter(h => h.nw).slice(0, 20); closeSearch(); if (view === 'trip') clearTrip(); drop?.remove(); drop = null; clearFound(); $('q').value = '';
+  const open = h => { clearFound(); map.easeTo({ center: h.at, zoom: Math.max(map.getZoom(), 15) }); place(h, () => showAll(q, l)); };
+  found = l.map(h => { const m = pin('pin small', h.at); m.getElement().title = h.name; m.getElement().addEventListener('click', e => { e.stopPropagation(); open(h); }); return m; });
+  sheet('found', q.trim(), `${l.length} places, tap one for directions`, el('div', 'list', ...l.map(h => btn('', el('b', '', h.name), () => open(h))).map((b, i) => (b.append(el('small', '', detail(l[i]))), b))));
+  const b = new maplibregl.LngLatBounds(); l.slice(0, 8).forEach(h => b.extend(h.at)); requestAnimationFrame(() => map.fitBounds(b, { padding: pad(), maxZoom: 15.5, duration: 500 }));
+}
 
 // ---------- bottom sheet
 let view = '';
 function sheet(name, title, sub, ...body) {
-  view = name; const s = $('sheet'), x = btn('ic', '', closeSheet); x.append(icon('close')); x.setAttribute('aria-label', 'Close');
+  view = name; if (name !== 'found') clearFound(); const s = $('sheet'), x = btn('ic', '', closeSheet); x.append(icon('close')); x.setAttribute('aria-label', 'Close');
   const h = el('h2', '', title); s.replaceChildren(...(title ? [el('header', '', el('div', '', h, sub && el('p', '', sub)), x)] : []), ...body.filter(Boolean)); s.hidden = false; s.scrollTop = 0; document.body.classList.add('open');
 }
 const sheetSize = new ResizeObserver(() => document.body.style.setProperty('--sheet', $('sheet').hidden ? '0px' : $('sheet').offsetHeight + 'px')); sheetSize.observe($('sheet'));
-function closeSheet() { if (view === 'trip') clearTrip(); drop?.remove(); drop = null; view = ''; $('sheet').hidden = true; document.body.classList.remove('open'); }
+function closeSheet() { if (view === 'trip') clearTrip(); clearFound(); drop?.remove(); drop = null; view = ''; $('sheet').hidden = true; document.body.classList.remove('open'); }
 function legend() {
   const sample = k => { const t = document.createElement('template'), c = isDark() ? k.dark : k.light; t.innerHTML = `<svg width="44" height="14" aria-hidden="true"><line x1="3" x2="41" y1="7" y2="7" stroke="${c}" stroke-width="${k.w * 1.4}" ${k.dash ? `stroke-dasharray="${k.dash.map(v => v * 5).join(' ')}"` : 'stroke-linecap="round"'}/></svg>`; return t.content.firstChild; };
   const row = (id, mark, name, text) => { const b = el('button', 'key', mark, el('span', '', name, el('small', '', text)), el('i', 'sw')); b.setAttribute('role', 'switch'); const set = () => b.setAttribute('aria-checked', !off.has(id)); set(); b.onclick = () => { off.has(id) ? off.delete(id) : off.add(id); store.set('off', [...off]); set(); for (const l of ['bike-' + id, 'case-' + id, id]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', off.has(id) ? 'none' : 'visible'); }; return b; };
@@ -199,18 +215,21 @@ function legend() {
   const all = Object.keys(CAT), flip = btn('plain', '', () => { const hide = all.some(i => !off.has(i)); all.forEach(i => hide ? off.add(i) : off.delete(i)); store.set('off', [...off]); restyle(); legend(); }); flip.textContent = all.some(i => !off.has(i)) ? 'Hide all route types' : 'Show all route types';
   sheet('legend', 'Bike route types', 'Categories from the city’s Portland by Bicycle map', ...CATS.map(c => c.length === 1 ? el('h3', '', c[0]) : row(c[0], sample(CAT[c[0]]), c[1], `${c[2]}. ${routes.miles[c[0]] || 0} mi`)), el('h3', '', 'Along the way'), ...PTS.map(p => row(p[0], pic(p[3]), p[1], p[2])), el('div', 'row', flip), about());
 }
-const about = () => { const p = el('p'); p.style.marginTop = '18px'; const a = (t, h) => { const l = el('a', '', t); l.href = h; l.target = '_blank'; l.rel = 'noopener'; return l; }; p.append('Bike routes, streets and address ranges: ', a('City of Portland open data', 'https://www.portlandmaps.com/metadata/index.cfm?&action=DisplayLayer&LayerID=54399'), ', provided as is. Base map and places: ', a('OpenFreeMap', 'https://openfreemap.org'), ', © OpenMapTiles, ', a('© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'), '. Data downloaded December 27, 2026. Conditions change, so follow signs and use your own judgment.'); return p; };
+const about = () => { const p = el('p'); p.style.marginTop = '18px'; const a = (t, h) => { const l = el('a', '', t); l.href = h; l.target = '_blank'; l.rel = 'noopener'; return l; }; p.append('Bike routes, streets and address ranges: ', a('City of Portland open data', 'https://www.portlandmaps.com/metadata/index.cfm?&action=DisplayLayer&LayerID=54399'), ', provided as is. Businesses: ', a('Overture Maps Foundation', 'https://docs.overturemaps.org/attribution/'), ', including Foursquare, Meta, Microsoft and others, December 2026. Base map and more places: ', a('OpenFreeMap', 'https://openfreemap.org'), ', © OpenMapTiles, ', a('© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'), '. Data downloaded December 27, 2026. Conditions change, so follow signs and use your own judgment.'); return p; };
 $('layersbtn').onclick = () => view === 'legend' ? closeSheet() : (view === 'trip' && clearTrip(), legend());
 
 let drop = null;
-const pin = (cls, at, moved) => { const m = new maplibregl.Marker({ element: el('div', cls), draggable: !!moved }).setLngLat(at).addTo(map); if (moved) m.on('dragend', () => { const p = m.getLngLat(); moved([p.lng, p.lat]); }); return m; };
-function place(h) {
+const pin = (cls, at, moved) => { if (!at[0]) at = [-122.655, 45.523]; const m = new maplibregl.Marker({ element: el('div', cls), draggable: !!moved }).setLngLat(at).addTo(map); if (moved) m.on('dragend', () => { const p = m.getLngLat(); moved([p.lng, p.lat]); }); return m; };
+function place(h, back) {
   drop?.remove(); drop = pin('pin', h.at);
-  const link = h.link && (() => { const a = el('a', '', 'Website'); a.href = h.link; a.target = '_blank'; a.rel = 'noopener'; return el('p', '', a); })();
-  sheet('place', h.name, h.kind && cap(h.kind), h.text && el('p', '', h.text), link, el('div', 'row', btn('main', 'Directions', () => { trip.to = h; fromHere(); }), btn('plain', 'Start here', () => { trip.from = h; directions(); })));
+  const out = (t, u) => { const a = el('a', '', t); a.href = u; a.target = '_blank'; a.rel = 'noopener'; return a; }, more = el('p', 'links');
+  if (h.link) more.append(out('Website', h.link)); if ((h.nw || h.addr) && !h.mine && !/neighborhood|city|park/i.test(h.kind)) more.append(out('Hours and reviews on Google', 'https://www.google.com/search?q=' + encodeURIComponent([h.name, h.addr, h.city || 'Portland OR'].filter(Boolean).join(' '))));
+  if (h.mine) more.append(btn('plain', 'Remove my place', () => { const i = mine.findIndex(x => x.name === h.name && x.at[0] === h.at[0]); if (i >= 0) mine.splice(i, 1); store.set('mine', mine); store.set('recent', store.get('recent', []).filter(x => x.name !== h.name)); h.at = [0, 0]; closeSheet(); toast('Removed'); }));
+  sheet('place', h.name, h.nw ? detail(h) : [h.kind && cap(h.kind), h.addr].filter(Boolean).join(', '), h.text && el('p', '', h.text), more.childNodes.length && more, el('div', 'row', btn('main', 'Directions', () => { trip.to = h; fromHere(); }), btn('plain', 'Start here', () => { trip.from = h; directions(); }), back && btn('plain', 'Back to results', back)));
 }
 map.on('click', e => {
   if (ride) return; const p = e.point, box = [[p.x - 12, p.y - 12], [p.x + 12, p.y + 12]], at = [e.lngLat.lng, e.lngLat.lat];
+  if (adding) { const { name, t } = adding, d = { name, kind: 'My place', at }; adding = null; $('toast').hidden = true; mine.push(d); store.set('mine', mine); const h = { ...d, mine: true, conf: 10 }; finder.add(h); target = t; return pick(h); }
   const has = l => l.filter(i => map.getLayer(i)), pt = map.queryRenderedFeatures(box, { layers: has(['bikeshop', 'di', 'climb', 'poi']) })[0], ln = map.queryRenderedFeatures(box, { layers: has(Object.keys(CAT).map(i => 'bike-' + i)) })[0];
   if (view === 'trip' && (!trip.from || !trip.to)) { const h = { name: streetAt(at), at }; trip[trip.to ? 'from' : 'to'] = h; return directions(); }
   if (view === 'trip') return;

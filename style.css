@@ -92,3 +92,6 @@ body.ride #sheet{top:auto;bottom:34px}#toast{bottom:34px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .maplibregl-ctrl-scale{background:#fffc;color:#222;border-radius:0}
+
+#results .all b{color:var(--brand)}.list{margin:8px -16px 0}.list button{display:block;width:100%;text-align:start;padding:11px 16px 8px;min-height:58px;border-top:1px solid var(--line)}
+.list b,.list small{display:block}.list small{color:var(--dim);font-size:14px}.links{display:flex;flex-wrap:wrap;gap:6px 18px}.links a{padding:8px 0}.pin.small{width:22px;height:22px;border-width:6px;cursor:pointer}

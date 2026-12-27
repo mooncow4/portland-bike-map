@@ -1,0 +1,4 @@
+[
+  {"was": "spielman|rick.?s bagels", "near": [-122.6442, 45.5050], "name": "Ricky's Bagels", "kind": "bagel shop", "address": "2111 SE Division St", "why": "Renamed October 2026. Bridgetown Bites 2026-10-21; Yelp listing updated December 2026."},
+  {"add": true, "was": "^$", "near": [-122.67925, 45.51890], "name": "Pioneer Courthouse Square", "kind": "plaza", "address": "701 SW 6th Ave", "why": "The open listing puts it on SE Hawthorne."}
+]
