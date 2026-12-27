@@ -112,7 +112,7 @@ function images(map) {
   make('climb', 40, (x, s) => { disc('#8a4b12', .42)(x, s); x.strokeStyle = '#fff'; x.lineWidth = 3.6; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(11, 27); x.lineTo(18, 15); x.lineTo(22, 21); x.lineTo(25, 17); x.lineTo(30, 27); x.stroke(); });
   make('shop', 48, (x, s) => { disc('#0b5d3e', .42)(x, s); x.strokeStyle = '#fff'; x.lineWidth = 3; x.lineCap = x.lineJoin = 'round'; for (const cx of [15, 33]) { x.beginPath(); x.arc(cx, 28, 6, 0, 7); x.stroke(); } x.beginPath(); x.moveTo(15, 28); x.lineTo(21, 18); x.lineTo(30, 18); x.lineTo(33, 28); x.moveTo(21, 18); x.lineTo(25, 28); x.lineTo(30, 18); x.stroke(); });
 }
-const map = new maplibregl.Map({ container: 'map', style: style(), center: [-122.655, 45.523], zoom: 12.4, minZoom: 9.6, maxZoom: 19, maxBounds: [[-123.02, 45.33], [-122.28, 45.74]], attributionControl: false, pitchWithRotate: false, fadeDuration: 150 });
+const map = new maplibregl.Map({ container: 'map', style: style(), center: [-122.655, 45.523], zoom: 12.4, minZoom: 9.6, maxZoom: 19, maxBounds: [[-123.3, 45.05], [-122, 46.02]], attributionControl: false, pitchWithRotate: false, fadeDuration: 150 });
 window.bikemap = map;
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
 map.addControl(new maplibregl.ScaleControl({ unit: 'imperial', maxWidth: 90 }), 'bottom-left');
@@ -215,7 +215,7 @@ function legend() {
   const all = Object.keys(CAT), flip = btn('plain', '', () => { const hide = all.some(i => !off.has(i)); all.forEach(i => hide ? off.add(i) : off.delete(i)); store.set('off', [...off]); restyle(); legend(); }); flip.textContent = all.some(i => !off.has(i)) ? 'Hide all route types' : 'Show all route types';
   sheet('legend', 'Bike route types', 'Categories from the city’s Portland by Bicycle map', ...CATS.map(c => c.length === 1 ? el('h3', '', c[0]) : row(c[0], sample(CAT[c[0]]), c[1], `${c[2]}. ${routes.miles[c[0]] || 0} mi`)), el('h3', '', 'Along the way'), ...PTS.map(p => row(p[0], pic(p[3]), p[1], p[2])), el('div', 'row', flip), about());
 }
-const about = () => { const p = el('p'); p.style.marginTop = '18px'; const a = (t, h) => { const l = el('a', '', t); l.href = h; l.target = '_blank'; l.rel = 'noopener'; return l; }; p.append('Bike routes, streets and address ranges: ', a('City of Portland open data', 'https://www.portlandmaps.com/metadata/index.cfm?&action=DisplayLayer&LayerID=54399'), ', provided as is. Businesses: ', a('Overture Maps Foundation', 'https://docs.overturemaps.org/attribution/'), ', including Foursquare, Meta, Microsoft and others, December 2026. Base map and more places: ', a('OpenFreeMap', 'https://openfreemap.org'), ', © OpenMapTiles, ', a('© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'), '. Data downloaded December 27, 2026. Conditions change, so follow signs and use your own judgment.'); return p; };
+const about = () => { const p = el('p'); p.style.marginTop = '18px'; const a = (t, h) => { const l = el('a', '', t); l.href = h; l.target = '_blank'; l.rel = 'noopener'; return l; }; p.append('Bike routes, streets and address ranges: ', a('City of Portland open data', 'https://www.portlandmaps.com/metadata/index.cfm?&action=DisplayLayer&LayerID=54399'), ', provided as is. Businesses: ', a('Overture Maps Foundation', 'https://docs.overturemaps.org/attribution/'), ', including Foursquare, Meta, Microsoft and others, December 2026. Elevation: ', a('AWS Terrain Tiles', 'https://registry.opendata.aws/terrain-tiles/'), ' (USGS 3DEP). Base map and more places: ', a('OpenFreeMap', 'https://openfreemap.org'), ', © OpenMapTiles, ', a('© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'), '. Data downloaded December 27, 2026. Conditions change, so follow signs and use your own judgment.'); return p; };
 $('layersbtn').onclick = () => view === 'legend' ? closeSheet() : (view === 'trip' && clearTrip(), legend());
 
 let drop = null;
@@ -241,8 +241,16 @@ const tidy = s => s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s\/(-])(
 const streetAt = at => { const s = G?.snap(at[0], at[1], e => G.name[e]); return s && s.d < 150 ? 'Near ' + G.names[G.name[s.e]] : 'Dropped pin'; };
 
 // ---------- directions
-const trip = { from: null, to: null, mode: store.get('mode', 'balanced'), r: null }; let pins = [];
-const MODE = [['quiet', 'Calmest'], ['balanced', 'Balanced'], ['direct', 'Shortest']];
+const trip = { from: null, to: null, mode: store.get('mode', 'balanced'), bike: store.get('bike', 'bike'), r: null }; let pins = [];
+const MODE = [['quiet', 'Calmest'], ['balanced', 'Balanced'], ['direct', 'Fastest'], ['scenic', 'Scenic']], RIDES = [['bike', 'Regular bike'], ['ebike', 'E-bike']];
+const feet = m => Math.round(m * 3.28084 / 10) * 10 + ' ft';
+// Trails worth naming, with the city's many spellings of one trail counted together
+const trailsOf = r => { const t = {}; for (const [n, m] of Object.entries(r.trails)) { if (!/trail|path|corridor|esplanade|greenway|springwater|slough|crossing/i.test(n)) continue; const k = /springwater/i.test(n) ? 'Springwater Corridor' : /esplanade/i.test(n) ? 'Eastbank Esplanade' : /I-205/.test(n) ? 'I-205 Path' : /marine dr/i.test(n) ? 'Marine Drive Trail' : /willamette greenway/i.test(n) ? 'Willamette Greenway Trail' : n.replace(/^(N|S|E|W|NE|NW|SE|SW) /, ''); t[k] = (t[k] || 0) + m; } return Object.entries(t).filter(x => x[1] > 480).sort((x, y) => y[1] - x[1]).slice(0, 3); };
+function profile(r) { // height along the ride
+  const z = r.hills.map(h => h[1]), lo = Math.min(...z), hi = Math.max(...z), span = Math.max(30, hi - lo), X = d => (d / r.meters * 300).toFixed(1), Y = v => (56 - (v - lo) / span * 48).toFixed(1), line = r.hills.map(h => X(h[0]) + ' ' + Y(h[1])).join('L');
+  const t = document.createElement('template'); t.innerHTML = `<svg class="hill" viewBox="0 0 300 60" preserveAspectRatio="none" role="img" aria-label="Height along the ride, from ${feet(lo)} to ${feet(hi)}"><path d="M0 60L${line}L300 60Z"/><path class="top" d="M${line}"/></svg>`;
+  return el('div', 'hills', t.content.firstChild, el('small', '', `${feet(r.up)} of climbing` + (r.steep > .04 ? `, steepest block about ${Math.round(r.steep * 100)}%` : ', no steep blocks')));
+}
 const pad = () => innerWidth >= 760 ? { top: 90, right: 70, bottom: 60, left: 460 } : { top: 90, right: 60, bottom: Math.min(innerHeight * .56, $('sheet').offsetHeight) + 40, left: 40 };
 function setRoute(r) { trip.r = r; routeData = r ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: r.coords } } : empty; const was = dimmed; dimmed = !!r; map.getSource('route')?.setData(routeData); if (was !== dimmed) for (const id in CAT) for (const l of ['bike-', 'case-']) if (map.getLayer(l + id)) map.setPaintProperty(l + id, 'line-opacity', dimmed ? .3 : 1); }
 function clearTrip() { trip.from = trip.to = null; pins.forEach(p => p.remove()); pins = []; setRoute(null); }
@@ -254,19 +262,25 @@ async function directions(fit = true) {
   const { from, to } = trip, f = (k, h, ph) => { const b = btn(`f ${k}${h ? '' : ' none'}`, '', () => openSearch(k)); b.append(el('span', '', h ? h.name : ph)); return b; };
   const swap = btn('ic', '', () => { [trip.from, trip.to] = [trip.to, trip.from]; directions(); }); swap.append(icon('swap')); swap.setAttribute('aria-label', 'Swap start and end');
   const ends = el('div', 'ends', el('div', '', f('from', from, 'Choose a start'), f('to', to, 'Choose where to')), swap);
-  const seg = el('div', 'seg', ...MODE.map(([id, name]) => { const b = btn('', name, () => { trip.mode = id; store.set('mode', id); directions(); }); b.setAttribute('aria-pressed', trip.mode === id); return b; }));
+  const ride = el('div', 'seg', ...RIDES.map(([id, name]) => { const b = btn('', name, () => { trip.bike = id; store.set('bike', id); directions(); }); b.setAttribute('aria-pressed', trip.bike === id); return b; }));
+  const seg = el('div', 'seg modes', ...MODE.map(([id, name]) => { const b = btn('', '', () => { trip.mode = id; store.set('mode', id); directions(); }); b.append(el('span', '', name), el('small', '', '')); b.dataset.mode = id; b.setAttribute('aria-pressed', trip.mode === id); return b; }));
   if (from) pins.push(pin('pin a', from.at, at => { trip.from = { name: streetAt(at), at }; directions(false); })); if (to) pins.push(pin('pin', to.at, at => { trip.to = { name: streetAt(at), at }; directions(false); }));
-  if (!from || !to) { setRoute(null); return sheet('trip', 'Bike directions', 'Search, or tap the map to set a point', ends, seg); }
-  if (!G) { sheet('trip', 'Bike directions', 'Loading streets', ends, seg); await ready; if (!G || trip.from !== from || trip.to !== to) return; }
-  const r = G.route(from.at, to.at, trip.mode); setRoute(r);
-  if (!r) return sheet('trip', 'No route found', 'One end may be outside Portland or cut off from streets. Try moving a pin.', ends, seg);
+  if (!from || !to) { setRoute(null); return sheet('trip', 'Bike directions', 'Search, or tap the map to set a point', ends, ride, seg); }
+  if (!G) { sheet('trip', 'Bike directions', 'Loading streets', ends, ride, seg); await ready; if (!G || trip.from !== from || trip.to !== to) return; }
+  const r = G.route(from.at, to.at, trip.mode, trip.bike); setRoute(r);
+  if (!r) return sheet('trip', 'No route found', 'One end may be outside Portland or cut off from streets. Try moving a pin.', ends, ride, seg);
   const cats = Object.entries(r.by).filter(([, v]) => v > 15).sort((a, b) => b[1] - a[1]), onBike = r.meters - (r.by[''] || 0), col = c => c ? CAT[c][isDark() ? 'dark' : 'light'] : 'var(--dim)', nm = c => c ? CAT[c].name : 'Other streets';
   const sum = el('div', 'sum', el('b', '', mins(r.seconds)), el('span', '', `${miles(r.meters)}, ${Math.round(onBike / r.meters * 100)}% on city bike routes`));
   const mix = el('div', 'mix', ...cats.map(([c, v]) => { const i = el('i'); i.style.cssText = `flex:${v};background:${col(c)}`; return i; })), key = el('div', 'mixkey', ...cats.map(([c, v]) => { const i = el('i'); i.style.background = col(c); return el('span', '', i, `${nm(c)} ${miles(v)}`); }));
   const hard = (r.by.dc || 0) + (r.by.srdc || 0), list = el('ol', '', ...r.steps.map((s, i) => el('li', '', icon(stepIcon(s, i)), el('span', '', stepText(s, i), el('small', '', nm(mainCat(s)))), el('em', '', miles(s.L)))), el('li', '', icon('end'), el('span', '', 'Arrive at ' + to.name)));
   const start = canLocate() ? [btn('main', 'Start ride', () => startRide(false)), btn('plain', 'Preview', () => startRide(true))] : [btn('main', 'Preview ride', () => startRide(true))];
-  sheet('trip', 'Bike directions', '', ends, seg, sum, mix, key, hard > 60 && el('p', '', `Take care: ${miles(hard)} of this is marked difficult by the city.`), el('div', 'row', ...start), list, el('p', '', 'Time assumes about 10 mph and does not count hills or lights. Some turn limits are not in the street data, so follow signs.'));
+  const names = trailsOf(r), scenic = trip.mode === 'scenic' && el('p', 'why', ''), base = scenic && G.route(from.at, to.at, 'balanced', trip.bike);
+  if (scenic) { const more = Math.round((r.seconds - base.seconds) / 60), gain = r.paths - base.paths; scenic.textContent = gain < 300 && r.green - base.green < 300 ? 'There is no longer path or green stretch close enough to this trip, so this is about the same as Balanced.' : `${more > 0 ? mins(more * 60) + ' longer than Balanced' : 'About as quick as Balanced'}, with ${miles(r.paths)} on car-free paths.`; }
+  const via = names.length && el('p', '', 'Follows ' + names.map(n => `${n[0]} (${miles(n[1])})`).join(', ') + '.');
+  sheet('trip', 'Bike directions', '', ends, ride, seg, sum, scenic, via, profile(r), mix, key, hard > 60 && el('p', '', `Take care: ${miles(hard)} of this is marked difficult by the city.`), el('div', 'row', ...start), list, el('p', '', `Time is an estimate: about ${trip.bike === 'ebike' ? 12 : 10} mph on the flat with stops, slower uphill. ` + (trip.bike === 'ebike' && r.by.mupu ? 'Some unpaved park trails do not allow e-bikes, so check signs. ' : '') + 'Some turn limits are not in the street data, so follow signs.'));
   if (fit) { const b = new maplibregl.LngLatBounds(); r.coords.forEach(c => b.extend(c)); requestAnimationFrame(() => map.fitBounds(b, { padding: pad(), maxZoom: 16, duration: 600 })); }
+  // the time each kind of route would take, filled in one at a time so the screen stays quick
+  for (const [id] of MODE) { const x = id === trip.mode ? r : (await nap(), trip.from === from && trip.to === to && view === 'trip' && G.route(from.at, to.at, id, trip.bike)); const s = seg.querySelector(`[data-mode=${id}] small`); if (!x || !s.isConnected) break; s.textContent = mins(x.seconds); };
 }
 // Start from the rider's location when they have not picked a start and the phone allows it
 async function fromHere() { directions(); if (trip.from || !canLocate()) return; const p = await whereAmI(); if (p && inTown(p) && !trip.from && view === 'trip') { trip.from = { name: 'My location', at: p, live: true }; directions(); } }
@@ -298,17 +312,18 @@ function startRide(sim) {
   if (sim) { let d = 0, last = performance.now(); const tick = now => { if (!ride?.sim) return; d += Math.min(200, now - last) / 1000 * (window.previewSpeed || 28); last = now; rideAt(pointAt(ride.r, Math.min(d, ride.r.meters)), null, 5); if (ride) ride.t = setTimeout(() => tick(performance.now()), 120); }; tick(last); }
   else { startWatch(); if (lastFix) rideAt(lastFix, null, 10); }
 }
+const clockAt = (r, d) => { const c = r.clock; let i = 1; while (i < c.length - 1 && c[i][0] < d) i++; const [a, s] = c[i - 1], [b, t] = c[i]; return s + (t - s) * Math.max(0, Math.min(1, (d - a) / (b - a || 1))); };
 function pointAt(r, d) { let i = 1; while (i < r.cum.length - 1 && r.cum[i] < d) i++; const a = r.coords[i - 1], b = r.coords[i], t = Math.max(0, Math.min(1, (d - r.cum[i - 1]) / (r.cum[i] - r.cum[i - 1] || 1))); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
 function locateOn(r, at, done) { // nearest point on the route, favouring the part just ahead
   let best = null; for (let i = 1; i < r.coords.length; i++) { const h = R.nearest([r.coords[i - 1], r.coords[i]], ...at), a = r.cum[i - 1] + h.along, s = h.d + (a < done - 40 ? 60 : a > done + 400 ? 40 : 0); if (!best || s < best.s) best = { s, d: h.d, along: a, i }; } return best;
 }
 function rideAt(at, heading, acc) {
   let r = ride.r; const h = locateOn(r, at, ride.done);
-  if (h.d > Math.max(35, Math.min(acc || 0, 60) * 1.2)) { if (++ride.off >= 3 && G) { const n = G.route(at, trip.to.at, trip.mode); if (n) { ride.r = r = n; ride.done = 0; ride.off = 0; ride.said = {}; setRoute(n); say('New route'); toast('New route from here', 2500); return rideAt(at, heading, acc); } } } else { ride.off = 0; ride.done = h.along; }
+  if (h.d > Math.max(35, Math.min(acc || 0, 60) * 1.2)) { if (++ride.off >= 3 && G) { const n = G.route(at, trip.to.at, trip.mode, trip.bike); if (n) { ride.r = r = n; ride.done = 0; ride.off = 0; ride.said = {}; setRoute(n); say('New route'); toast('New route from here', 2500); return rideAt(at, heading, acc); } } } else { ride.off = 0; ride.done = h.along; }
   const on = h.d <= 25, a = r.coords[h.i - 1], b = r.coords[h.i]; ride.at = on ? pointAt(r, h.along) : at; ride.bear = heading != null && !isNaN(heading) ? heading : on ? R.bearing(a, b) : ride.bear; showMe(ride.at, ride.bear);
   const left = r.meters - ride.done, k = r.steps.findIndex((s, i) => i && r.cum[s.at] > ride.done + 4), s = r.steps[k], to = s ? r.cum[s.at] - ride.done : left;
   $('turnicon').replaceChildren(icon(s ? stepIcon(s, k) : 'end', 64)); $('turndist').textContent = to < 15 && s ? 'Now' : miles(to); $('turntext').textContent = s ? stepText(s, k) : 'Arrive at ' + trip.to.name;
-  ride.big.textContent = miles(left); ride.eta.textContent = new Date(Date.now() + r.seconds * left / r.meters * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  ride.big.textContent = miles(left); ride.eta.textContent = new Date(Date.now() + (r.seconds - clockAt(r, ride.done)) * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const key = s ? k : 'end', tell = ride.said[key] || 0; if (s && to < 30 && tell < 2) { ride.said[key] = 2; say(stepText(s, k)); } else if (s && to < 160 && to > 60 && tell < 1) { ride.said[key] = 1; say(`In ${miles(to)}, ${stepText(s, k).toLowerCase().replace(s.name.toLowerCase(), s.name)}`); }
   if (left < 20) { say('You have arrived'); toast('You have arrived'); return endRide(); }
   if (!ride.free) rideCam();

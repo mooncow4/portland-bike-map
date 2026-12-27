@@ -64,7 +64,7 @@ body.open #dock{display:none}
 .seg{display:flex;background:var(--soft);border-radius:14px;padding:4px;margin-top:10px}
 .seg button{flex:1;min-height:44px;border-radius:11px;padding:3px 4px 0;font-weight:700}
 .seg [aria-pressed=true]{background:light-dark(#fff,#48594f);box-shadow:0 1px 3px #0003}
-.sum{display:flex;align-items:baseline;gap:10px;margin-top:14px}.sum b{font-size:30px;font-weight:800;line-height:1}
+.sum{display:flex;align-items:baseline;gap:10px;margin-top:14px}.sum b{white-space:nowrap;font-size:30px;font-weight:800;line-height:1}
 .mix{display:flex;gap:2px;height:14px;margin:12px 0 8px;border-radius:7px;overflow:hidden}
 .mixkey{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px}.mixkey span{display:flex;align-items:center;gap:6px}.mixkey i{width:12px;height:12px;border-radius:3px}
 ol{list-style:none;margin:14px 0 0;padding:0}ol li{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;min-height:50px;border-top:1px solid var(--line);padding:6px 0}
@@ -95,3 +95,7 @@ body.ride #sheet{top:auto;bottom:34px}#toast{bottom:34px}}
 
 #results .all b{color:var(--brand)}.list{margin:8px -16px 0}.list button{display:block;width:100%;text-align:start;padding:11px 16px 8px;min-height:58px;border-top:1px solid var(--line)}
 .list b,.list small{display:block}.list small{color:var(--dim);font-size:14px}.links{display:flex;flex-wrap:wrap;gap:6px 18px}.links a{padding:8px 0}.pin.small{width:22px;height:22px;border-width:6px;cursor:pointer}
+
+.modes button{padding:7px 2px 4px;line-height:1.15;font-size:15px}.modes small{display:block;min-height:16px;font-size:13px;font-weight:500;color:var(--dim)}
+.hills{margin:12px 0 4px}.hill{width:100%;height:60px;fill:light-dark(#dbe5df,#33453d)}.hill .top{fill:none;stroke:var(--brand);stroke-width:2.500;vector-effect:non-scaling-stroke}.hills small{font-size:14px;color:var(--dim)}
+#sheet .why{color:var(--ink);font-weight:600;margin-top:8px}

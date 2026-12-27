@@ -32,9 +32,20 @@
     unclassified: 1.9, tertiary: 2.3, secondary: 3.6, primary: 5.5, trunk: 9
   };
   const CAT = { mup: 1, ng: 1, pbl: 1.1, sr: 1.2, mupu: 1.5, bl: 1.4, sw: 2, wol: 2.2, srdc: 2.4, dc: 4 };
+  // Scenic riding: paths and green, quiet streets feel shorter than they are, busy streets much longer
+  const SCENIC = { mup: .5, mupu: .62, ng: 1, sr: 1.15, pbl: 1.6, bl: 2.2, wol: 3, srdc: 3, dc: 6, sw: 2 };
   // pull = how strongly the factors above apply
   const MODES = { quiet: 1.35, balanced: 0.8, direct: 0.2 };
-  const SPEED = 4.4; // metres per second, about 10 mph
+  // Speed on a slope from rider power, weight, rolling and air drag. stops = share of time lost to lights and corners.
+  const BIKES = { bike: { watts: 100, push: 900, kg: 95, top: 7.6, stops: 1.25 }, ebike: { watts: 330, push: 300, kg: 112, top: 6.9, stops: 1.25 } };
+  const PUSH = 1.25; // walking the bike up the steepest hills, metres per second
+  function speed(b, grade) {
+    const watts = b.watts + b.push * Math.max(0, Math.min(.1, grade)); // people push harder on climbs
+    let lo = 0, hi = 15; for (let i = 0; i < 30; i++) { const v = (lo + hi) / 2; if (v * (b.kg * 9.81 * (grade + .008) + .33 * v * v) < watts) lo = v; else hi = v; }
+    return Math.max(PUSH, Math.min(b.top, lo)) / b.stops;
+  }
+  for (const b of Object.values(BIKES)) { b.at = Float32Array.from({ length: 101 }, (_, i) => speed(b, (i - 50) / 100)); b.flat = speed(b, 0); }
+  const pace = (b, g) => { const x = Math.max(0, Math.min(99.99, g * 100 + 50)), i = x | 0; return b.at[i] + (b.at[i + 1] - b.at[i]) * (x - i); };
 
   class Graph {
     constructor(d) {
@@ -55,6 +66,8 @@
         let L = 0; for (let i = 1; i < c.length; i++) L += dist(c[i - 1][0], c[i - 1][1], c[i][0], c[i][1]);
         this.len[e] = L;
       }
+      this.z = new Float32Array(this.nx.length); let q = 0; for (let i = 0; i < this.z.length; i++) this.z[i] = (q += d.elev[i]) / 2;
+      this.bump = d.bump; this.green = Uint8Array.from(d.green, c => +c); this.secs = {};
       // arcs: 2e = a to b, 2e+1 = b to a. out[] lists arcs leaving each node.
       const N = this.nx.length; this.start = new Uint32Array(N + 1);
       for (let e = 0; e < m; e++) { this.start[this.a[e] + 1]++; this.start[this.b[e] + 1]++; }
@@ -103,17 +116,34 @@
       const cat = this.cat[e] ? CAT[this.cats[this.cat[e]]] : CLASS[this.classes[this.cls[e]]] || 2;
       return 1 + (cat - 1) * pull;
     }
-    route(from, to, mode = 'balanced') {
-      const pull = MODES[mode], ok = e => this.usable(e);
+    climb(arc) { const e = arc >> 1, s = this.z[this.b[e]] - this.z[this.a[e]], d = arc & 1 ? -s : s, x = this.bump[e]; return [Math.max(0, d) + x, Math.max(0, -d) + x]; }
+    // Riding time for every arc, both directions
+    times(kind) {
+      if (this.secs[kind]) return this.secs[kind]; const b = BIKES[kind], t = new Float32Array(2 * this.m);
+      for (let x = 0; x < 2 * this.m; x++) { const L = this.len[x >> 1], [up, dn] = this.climb(x); if (!L) continue; const all = up + dn, lu = all ? L * up / all : 0, ld = L - lu, g = up / Math.max(lu, 25), s = dn / Math.max(ld, 25); t[x] = (lu ? lu / pace(b, Math.min(.3, g)) : 0) + (ld ? ld / pace(b, -Math.min(.3, s)) : 0); }
+      return this.secs[kind] = t;
+    }
+    scenic(e) { // 9 = green on both sides all the way
+      const c = this.cats[this.cat[e]], g = this.green[e] / 9; let f = c ? SCENIC[c] : (CLASS[this.classes[this.cls[e]]] || 2) * 1.25; return f * (1 - .45 * g);
+    }
+    // Scenic trips may take longer, but not without limit: ease off until the ride is a sensible length
+    route(from, to, mode = 'balanced', kind = 'bike') {
+      if (mode !== 'scenic') return this.find(from, to, mode, kind);
+      const base = this.find(from, to, 'balanced', kind); if (!base) return null; const room = Math.max(base.seconds * 1.8, base.seconds + 12 * 60);
+      for (const love of [2.2, 1.6, 1.15, .8]) { const r = this.find(from, to, 'scenic', kind, love); if (r && r.seconds <= room) return r; }
+      return base;
+    }
+    find(from, to, mode, kind, love = 1) {
+      const pull = MODES[mode], secs = this.times(kind), flat = BIKES[kind].flat, least = mode === 'scenic' ? Math.pow(.27, love) * .6 : .6, ok = e => this.usable(e);
       const s = this.snap(from[0], from[1], ok), t = this.snap(to[0], to[1], ok);
       if (!s || !t) return null;
       const fwd = e => !(this.flag[e] & 1), back = e => !(this.flag[e] & 2); // 1: no a>b, 2: no b>a
       const allowed = arc => arc & 1 ? back(arc >> 1) : fwd(arc >> 1);
-      const full = arc => this.len[arc >> 1] * this.factor(arc >> 1, pull);
+      const full = mode === 'scenic' ? arc => secs[arc] * flat * Math.pow(this.scenic(arc >> 1), love) : arc => secs[arc] * flat * this.factor(arc >> 1, pull); // felt metres: time, weighted by comfort
       const goal = new Map(); // arc to share of it used at the end
       if (fwd(t.e)) goal.set(2 * t.e, t.t); if (back(t.e)) goal.set(2 * t.e + 1, 1 - t.t);
       const head = arc => arc & 1 ? this.a[arc >> 1] : this.b[arc >> 1];
-      const h = n => dist(this.nx[n], this.ny[n], t.p[0], t.p[1]);
+      const h = n => dist(this.nx[n], this.ny[n], t.p[0], t.p[1]) * least;
       this.cost.fill(Infinity); this.prev.fill(-1); this.done.fill(0);
       const q = new Heap(); let best = Infinity, last = -1, direct = null;
       for (const [arc, share, t2] of [[2 * s.e, 1 - s.t, t.t - s.t], [2 * s.e + 1, s.t, s.t - t.t]]) {
@@ -140,10 +170,10 @@
       const arcs = [];
       if (direct !== null) arcs.push(direct);
       else { arcs.push(last); for (let a = this.goalPrev; a >= 0; a = this.prev[a]) { arcs.push(a); if (this.prev[a] < 0 && starts.has(a)) break; } arcs.reverse(); }
-      return this.describe(arcs, s, t);
+      return this.describe(arcs, s, t, secs);
     }
-    describe(arcs, s, t) {
-      const coords = [], segs = [], by = {}; let total = 0;
+    describe(arcs, s, t, secs) {
+      const coords = [], segs = [], by = {}, trails = {}; let total = 0, time = 0, up = 0, down = 0, paths = 0, green = 0, steep = 0; const clock = [[0, 0]], hills = [];
       const add = p => { const l = coords[coords.length - 1]; if (!l || l[0] !== p[0] || l[1] !== p[1]) coords.push(p); };
       arcs.forEach((arc, i) => {
         const e = arc >> 1, rev = arc & 1; let g = rev ? this.geo[e].slice().reverse() : this.geo[e];
@@ -153,7 +183,10 @@
         if (t0 > 0 || t1 < 1) g = cut(g, t0 * this.len[e], t1 * this.len[e]);
         const L = this.len[e] * Math.max(0, t1 - t0), i0 = Math.max(0, coords.length - 1);
         g.forEach(add);
-        const cat = this.cats[this.cat[e]] || ''; by[cat] = (by[cat] || 0) + L; total += L;
+        const cat = this.cats[this.cat[e]] || ''; by[cat] = (by[cat] || 0) + L;
+        const part = Math.max(0, t1 - t0), [u, dn] = this.climb(arc), za = this.z[rev ? this.b[e] : this.a[e]], zb = this.z[rev ? this.a[e] : this.b[e]]; if (!i) hills.push([0, za + (zb - za) * t0]);
+        total += L; time += secs[arc] * part; up += u * part; down += dn * part; clock.push([total, time]); hills.push([total, za + (zb - za) * t1]); if (this.len[e] > 40) steep = Math.max(steep, u / this.len[e]);
+        if (cat === 'mup' || cat === 'mupu') { paths += L; const n = this.names[this.name[e]]; if (n) trails[n] = (trails[n] || 0) + L; } green += L * this.green[e] / 9;
         segs.push({ name: this.names[this.name[e]] || '', cls: this.classes[this.cls[e]], cat, L, i0, i1: coords.length - 1, g });
       });
       // Directions: one step per stretch of the same street
@@ -173,7 +206,7 @@
         if (i >= 0 && steps[i + 1] && steps[i].key === steps[i + 1].key && Math.abs(steps[i + 1].turn) < 60) { steps[i].L += steps[i + 1].L; steps[i].outB = steps[i + 1].outB; steps.splice(i + 1, 1); }
       }
       const cum = [0]; for (let i = 1; i < coords.length; i++) cum[i] = cum[i - 1] + dist(...coords[i - 1], ...coords[i]);
-      return { coords, cum, steps, by, meters: total, seconds: total / SPEED + steps.length * 6, from: s.p, to: t.p };
+      return { coords, cum, steps, by, meters: total, seconds: time, clock, hills, up, down, steep, paths, green, trails, from: s.p, to: t.p };
     }
     // Streets joined end to end by name, for drawing and labels
     lines() {
@@ -230,5 +263,5 @@
       return r;
     }
   }
-  root.BikeRouter = { Graph, dist, bearing, turnAngle, nearest, decode };
+  root.BikeRouter = { Graph, BIKES, pace, dist, bearing, turnAngle, nearest, decode };
 })(typeof window === 'undefined' ? module.exports : window);

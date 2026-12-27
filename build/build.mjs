@@ -62,6 +62,11 @@ const ei = index(edges); const paths = [];
 for (const b of bikes) { const k = match({ c: b.c }, edges, ei, 9); if (k < 0 || !edges[k].cat || !ONSTREET.has(b.cat)) paths.push(b); }
 console.log('street edges on a bike route', onStreet, 'bike segments added as their own paths', paths.length, paths.reduce((o, b) => (o[b.cat] = (o[b.cat] || 0) + 1, o), {}));
 
+// the city leaves many paths unnamed, so take the name of the OpenStreetMap path running along it
+const named = [];
+for (const f of fs.readdirSync(`${RAW}/tl`).filter(f => f.startsWith('14-'))) { const [z, x, y] = f.replace('.pbf', '').split('-').map(Number), L = new VectorTile(new Pbf(fs.readFileSync(`${RAW}/tl/${f}`))).layers.transportation_name; if (!L) continue;
+  for (let i = 0; i < L.length; i++) { const q = L.feature(i), p = q.properties; if (p.class !== 'path' || !p.name) continue; const g = q.toGeoJSON(x, y, z).geometry; for (const c of g.type === 'LineString' ? [g.coordinates] : g.coordinates) if (c.length > 1) named.push({ c, name: p.name, cat: p.name }); } }
+const ni = index(named); let given = 0; for (const b of paths) if (!b.name) { const k = match(b, named, ni, 16); if (k >= 0) { b.name = short(named[k].name); given++; } } console.log('paths named from OpenStreetMap', given);
 // add paths, then join their ends to each other and to streets
 const isPath = e => e.path; const cuts = new Map();
 const pn = new Map(); const pathNodes = [];
